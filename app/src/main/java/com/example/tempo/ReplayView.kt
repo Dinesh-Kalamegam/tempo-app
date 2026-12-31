@@ -68,7 +68,7 @@ internal class ReplayView(context: Context, private val startGameId: String? = n
         attached = true
         username = ChessRepository.username(preferences)
         games = repository.cached(username)
-        gameIndex = games.indexOfFirst { it.id == startGameId }.coerceAtLeast(0)
+        gameIndex = startIndex(games.map { it.id }, startGameId, preferences.getString("last_game", null))
         if (games.isNotEmpty()) startGame()
         refresh(false)
         handler.post(tick)
@@ -122,6 +122,7 @@ internal class ReplayView(context: Context, private val startGameId: String? = n
         moving = null
         resultUntil = 0
         nextMoveAt = SystemClock.uptimeMillis() + 2000
+        preferences.edit().putString("last_game", games[gameIndex].id).apply()
     }
 
     private val tick = object : Runnable {
@@ -141,7 +142,7 @@ internal class ReplayView(context: Context, private val startGameId: String? = n
                 }
                 if (moving == null && resultUntil == 0L && now >= nextMoveAt) {
                     if (moveIndex >= game.moves.size) {
-                        resultUntil = now + 3000
+                        resultUntil = now + RESULT_MILLIS
                     } else {
                         val move = game.moves[moveIndex++]
                         moving = move
@@ -271,11 +272,34 @@ internal class ReplayView(context: Context, private val startGameId: String? = n
             }
         }
         canvas.restore()
+        if (resultUntil != 0L && moveIndex >= game.moves.size) drawResultGlow(canvas, game, x, y, size)
         val bottomName = layout.bottomNameBaseline
         text(canvas, if (whiteBottom) game.black else game.white, x, y - 24, 32f, 0xff999999.toInt(), Paint.Align.LEFT, dateTypeface)
         text(canvas, if (whiteBottom) game.white else game.black, x, bottomName, 32f, 0xff999999.toInt(), Paint.Align.LEFT, dateTypeface)
         if (resultUntil != 0L) text(canvas, game.result, x + size, bottomName, 32f, 0xffcccccc.toInt(), Paint.Align.RIGHT, clockTypeface)
         if (status.isNotEmpty()) text(canvas, status, x, bottomName + 40, 24f, 0xff888888.toInt(), Paint.Align.LEFT, dateTypeface)
+    }
+
+    /** A soft outline around the finished board: green for a win, red for a loss, yellow for a draw. */
+    private fun drawResultGlow(canvas: Canvas, game: ChessRepository.Game, x: Float, y: Float, size: Float) {
+        val color = when (game.outcome(username)) {
+            ChessRepository.Outcome.WIN -> 0x6fbf94
+            ChessRepository.Outcome.LOSS -> 0xc97a7a
+            ChessRepository.Outcome.DRAW -> 0xd2b464
+        }
+        val shownFor = SystemClock.uptimeMillis() - (resultUntil - RESULT_MILLIS)
+        val fade = (shownFor / 1000f).coerceIn(0f, 1f)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = GLOW_STEP
+        // Stacked rings instead of a blur, which hardware canvases lack before Android 9.
+        for (ring in 0 until GLOW_RINGS) {
+            val strength = 1f - ring / GLOW_RINGS.toFloat()
+            val alpha = if (ring < 2) 220 else (110 * strength * strength).toInt()
+            paint.color = color or ((alpha * fade).toInt() shl 24)
+            val out = GLOW_STEP * (ring + .5f)
+            canvas.drawRoundRect(x - out, y - out, x + size + out, y + size + out, out, out, paint)
+        }
+        paint.style = Paint.Style.FILL
     }
 
     /** Squares a move travels between: one pair, or two when castling so the rook slides too. */
@@ -326,6 +350,19 @@ internal class ReplayView(context: Context, private val startGameId: String? = n
     companion object {
         private const val TAG = "ReplayView"
         private const val MOVE_MILLIS = 350L
+        private const val RESULT_MILLIS = 6000L
+        private const val GLOW_RINGS = 10
+        private const val GLOW_STEP = 2.5f
+
+        /** The requested game if any, otherwise the one after the last game shown. */
+        fun startIndex(ids: List<String>, requested: String?, last: String?): Int {
+            val index = ids.indexOf(requested)
+            return when {
+                index >= 0 -> index
+                ids.isEmpty() -> 0
+                else -> (ids.indexOf(last) + 1) % ids.size
+            }
+        }
 
         private fun outfit(context: Context, weight: Int, fallbackStyle: Int): Typeface =
             if (Build.VERSION.SDK_INT >= 26) {

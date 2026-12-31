@@ -23,6 +23,15 @@ class ChessReplayTest {
         assertEquals(Piece.BLACK_KNIGHT, board.getPiece(Square.D6))
     }
 
+    @Test fun replayCyclesOnFromTheLastGameShown() {
+        val ids = listOf("a", "b", "c")
+        assertEquals(1, ReplayView.startIndex(ids, null, "a"))
+        assertEquals(0, ReplayView.startIndex(ids, null, "c"))
+        assertEquals(0, ReplayView.startIndex(ids, null, "gone"))
+        assertEquals(2, ReplayView.startIndex(ids, "c", "a"))
+        assertEquals(0, ReplayView.startIndex(emptyList(), null, "a"))
+    }
+
     @Test fun burnInMovesSmoothlyBetweenMinutePositions() {
         assertEquals(ReplayView.burnInOffset(21, 60_000, 37, 24f),
             ReplayView.burnInOffset(22, 0, 37, 24f), .001f)

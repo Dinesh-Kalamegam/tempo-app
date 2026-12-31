@@ -120,11 +120,10 @@ internal class ChessRepository(context: Context) {
         const val PREFS = "tempo"
         private const val TAG = "ChessRepository"
 
-        /** Label to Chess.com username. The first entry is used until the user picks one. */
-        val PRESETS = listOf("Magnus" to "MagnusCarlsen", "Hikaru" to "Hikaru", "GothamChess" to "GothamChess")
+        const val DEFAULT_USERNAME = "GothamChess"
 
         fun username(preferences: SharedPreferences): String =
-            preferences.getString("username", null)?.trim()?.takeIf { it.isNotEmpty() } ?: PRESETS.first().second
+            preferences.getString("username", null)?.trim()?.takeIf { it.isNotEmpty() } ?: DEFAULT_USERNAME
 
         fun cleanPgn(pgn: String): String {
             val withoutHeaders = pgn.replace(Regex("(?m)^\\s*\\[[^\\r\\n]*\\]\\s*"), " ")

@@ -118,12 +118,13 @@ private fun HomeScreen(preferences: SharedPreferences, onSettings: () -> Unit) {
     var library by remember { mutableStateOf(Library(emptyList(), true)) }
 
     fun select(name: String) {
+        // A blank name goes back to the default player.
         val trimmed = name.trim()
-        invalid = !trimmed.matches(Regex("[A-Za-z0-9_-]{1,25}"))
+        invalid = trimmed.isNotEmpty() && !trimmed.matches(Regex("[A-Za-z0-9_-]{1,25}"))
         if (invalid) return
         preferences.edit().putString("username", trimmed).apply()
-        input = trimmed
-        username = trimmed
+        username = ChessRepository.username(preferences)
+        input = username
         attempt++
         focus.clearFocus()
     }
@@ -181,13 +182,7 @@ private fun HomeScreen(preferences: SharedPreferences, onSettings: () -> Unit) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 16.dp)) {
                     Text("Whose games?", style = MaterialTheme.typography.titleLarge)
-                    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ChessRepository.PRESETS.forEach { (label, name) ->
-                            FilterChip(selected = username.equals(name, true), onClick = { select(name) },
-                                label = { Text(label) })
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = input,
                             onValueChange = { input = it; invalid = false },
