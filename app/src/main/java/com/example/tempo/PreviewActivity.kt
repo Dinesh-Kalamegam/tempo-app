@@ -13,6 +13,10 @@ class PreviewActivity : Activity() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
             View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        setContentView(ReplayView(this))
+        setContentView(ReplayView(this, intent.getStringExtra(EXTRA_GAME)))
+    }
+
+    companion object {
+        const val EXTRA_GAME = "game"
     }
 }

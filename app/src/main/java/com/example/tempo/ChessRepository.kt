@@ -1,6 +1,7 @@
 package com.example.tempo
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import com.github.bhlangonijr.chesslib.move.MoveConversionException
 import com.github.bhlangonijr.chesslib.move.MoveList
@@ -15,7 +16,28 @@ import java.util.Locale
 internal class ChessRepository(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    data class Game(val white: String, val black: String, val result: String, val moves: MoveList)
+    data class Player(val name: String, val rating: Int, val result: String)
+
+    data class Game(
+        val id: String, val whitePlayer: Player, val blackPlayer: Player, val result: String,
+        val timeClass: String, val endTime: Long, val moves: MoveList,
+    ) {
+        val white get() = whitePlayer.name
+        val black get() = blackPlayer.name
+
+        fun outcome(username: String): Outcome {
+            val playsWhite = white.equals(username, ignoreCase = true)
+            val own = if (playsWhite) whitePlayer else blackPlayer
+            val opponent = if (playsWhite) blackPlayer else whitePlayer
+            return when {
+                own.result == "win" -> Outcome.WIN
+                opponent.result == "win" -> Outcome.LOSS
+                else -> Outcome.DRAW
+            }
+        }
+    }
+
+    enum class Outcome { WIN, LOSS, DRAW }
 
     fun cached(username: String): List<Game> {
         if (!username.equals(preferences.getString("cache_user", ""), ignoreCase = true)) return emptyList()
@@ -50,7 +72,10 @@ internal class ChessRepository(context: Context) {
                 games.add(game)
             }
         }
-        preferences.edit().putString("cache_user", username).putString("cache_games", selected.toString()).apply()
+        // A slow request for a previously selected player must not replace the current player's cache.
+        if (username.equals(username(preferences), ignoreCase = true)) {
+            preferences.edit().putString("cache_user", username).putString("cache_games", selected.toString()).apply()
+        }
         return games
     }
 
@@ -67,9 +92,13 @@ internal class ChessRepository(context: Context) {
         }
         if (moves.isEmpty()) return null
         val result = Regex("\\[Result\\s+\"([^\"]+)\"\\]").find(pgn)?.groupValues?.get(1) ?: "*"
-        return Game(entry.getJSONObject("white").getString("username"),
-            entry.getJSONObject("black").getString("username"), result, moves)
+        return Game(entry.optString("url", pgn), parsePlayer(entry.getJSONObject("white")),
+            parsePlayer(entry.getJSONObject("black")), result, entry.optString("time_class"),
+            entry.optLong("end_time"), moves)
     }
+
+    private fun parsePlayer(player: JSONObject) =
+        Player(player.getString("username"), player.optInt("rating"), player.optString("result"))
 
     private fun get(address: String): String {
         val connection = URL(address).openConnection() as HttpURLConnection
@@ -90,6 +119,12 @@ internal class ChessRepository(context: Context) {
     companion object {
         const val PREFS = "tempo"
         private const val TAG = "ChessRepository"
+
+        /** Label to Chess.com username. The first entry is used until the user picks one. */
+        val PRESETS = listOf("Magnus" to "MagnusCarlsen", "Hikaru" to "Hikaru", "GothamChess" to "GothamChess")
+
+        fun username(preferences: SharedPreferences): String =
+            preferences.getString("username", null)?.trim()?.takeIf { it.isNotEmpty() } ?: PRESETS.first().second
 
         fun cleanPgn(pgn: String): String {
             val withoutHeaders = pgn.replace(Regex("(?m)^\\s*\\[[^\\r\\n]*\\]\\s*"), " ")

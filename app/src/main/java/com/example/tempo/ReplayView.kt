@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -23,17 +25,22 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
 
-internal class ReplayView(context: Context) : View(context) {
+internal class ReplayView(context: Context, private val startGameId: String? = null) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val handler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     private val repository = ChessRepository(context)
     private val preferences = context.getSharedPreferences(ChessRepository.PREFS, Context.MODE_PRIVATE)
-    private val clockTypeface = Typeface.create(Typeface.createFromAsset(context.assets, "outfit_variable.ttf"), Typeface.BOLD)
+    private val clockTypeface = outfit(context, 700, Typeface.BOLD)
+    private val dateTypeface = outfit(context, 500, Typeface.NORMAL)
+    private val calendarIcon = requireNotNull(context.getDrawable(R.drawable.ic_calendar)).mutate()
+    private val renderer = BoardRenderer(context)
+    private val glyphBounds = Rect()
     private val board = Board()
     private var games = emptyList<ChessRepository.Game>()
     private var gameIndex = 0
@@ -59,14 +66,11 @@ internal class ReplayView(context: Context) : View(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         attached = true
-        username = preferences.getString("username", "").orEmpty().trim()
-        if (username.isEmpty()) {
-            status = "Enter your Chess.com username in TEMPO settings."
-        } else {
-            games = repository.cached(username)
-            if (games.isNotEmpty()) startGame()
-            refresh(false)
-        }
+        username = ChessRepository.username(preferences)
+        games = repository.cached(username)
+        gameIndex = games.indexOfFirst { it.id == startGameId }.coerceAtLeast(0)
+        if (games.isNotEmpty()) startGame()
+        refresh(false)
         handler.post(tick)
     }
 
@@ -78,7 +82,7 @@ internal class ReplayView(context: Context) : View(context) {
     }
 
     private fun refresh(atLoop: Boolean) {
-        if (refreshing || username.isEmpty()) return
+        if (refreshing) return
         refreshing = true
         executor.execute {
             var loaded: List<ChessRepository.Game>? = null
@@ -127,7 +131,7 @@ internal class ReplayView(context: Context) : View(context) {
             if (games.isNotEmpty()) {
                 val game = games[gameIndex]
                 val active = moving
-                if (active != null && now - animationAt >= 350) {
+                if (active != null && now - animationAt >= MOVE_MILLIS) {
                     if (!board.doMove(active, true)) {
                         Log.e(TAG, "Invalid replay move: $active")
                         status = "This game could not be replayed."
@@ -147,7 +151,6 @@ internal class ReplayView(context: Context) : View(context) {
                         ownerCapture = (piece.pieceSide == Side.WHITE) == username.equals(game.white, true)
                         animationAt = now
                         nextMoveAt = now + 2000
-                        if (!preferences.getBoolean("animation", true)) animationAt -= 350
                     }
                 } else if (resultUntil != 0L && now >= resultUntil) {
                     gameIndex++
@@ -166,27 +169,50 @@ internal class ReplayView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val landscape = width > height
-        val rw = if (landscape) 1920f else 1080f
-        val rh = if (landscape) 1080f else 1920f
-        val scale = min(width / rw, height / rh)
+        val scale = min(width / if (landscape) 1920f else 1080f, height / if (landscape) 1080f else 1920f)
+        // Layout covers the whole screen in reference units, not just a centred 16:9 area.
+        val screenWidth = width / scale
+        val screenHeight = height / scale
         val wall = System.currentTimeMillis()
         val minute = wall / 60000
         val density = resources.displayMetrics.density
         canvas.save()
-        canvas.translate((width - rw * scale) / 2f, (height - rh * scale) / 2f)
         canvas.scale(scale, scale)
         canvas.translate(burnInOffset(minute, wall % 60000, 37, 24 * density / scale),
             burnInOffset(minute, wall % 60000, 23, 16 * density / scale))
-        val boardSize = if (landscape) 770f else 720f
-        val bx = if (landscape) 175f else 180f
-        val by = if (landscape) 145f else 120f
-        if (games.isNotEmpty()) drawBoard(canvas, games[gameIndex], bx, by, boardSize)
-        else text(canvas, status, rw / if (landscape) 3.4f else 2f, if (landscape) 530f else 550f,
+        val clockSize = if (landscape) 530f else 500f
+        paint.typeface = clockTypeface
+        paint.textSize = clockSize
+        paint.getTextBounds("0", 0, 1, glyphBounds)
+        val digitHeight = glyphBounds.height().toFloat()
+        val layout = if (landscape) {
+            // Equal space left of the board, between board and clock, and right of the clock.
+            // The board lines up with the top of the hour and the bottom of the minutes.
+            val offset = (screenHeight - 1080f) / 2
+            val hours = 485f + offset
+            val minutes = 946f + offset
+            val boardSize = minutes - (hours - digitHeight)
+            // Visible ink of two digits, not their advance widths, so the gaps look equal.
+            val clockWidth = clockSize * .6f + glyphBounds.width()
+            val gap = (screenWidth - boardSize - clockWidth) / 3
+            Layout(gap, hours - digitHeight, boardSize, gap * 2 + boardSize + clockWidth / 2,
+                hours, minutes, 1026f + offset, 1026f + offset)
+        } else {
+            // Equal space above the board, between board and clock, and below the date.
+            val clockHeight = digitHeight + 540f
+            val boardSize = min(840f, screenHeight - clockHeight - 140f - 180f)
+            val gap = (screenHeight - clockHeight - boardSize - 140f) / 3
+            val boardTop = gap + 70f
+            val hours = boardTop + boardSize + 70f + gap + digitHeight
+            Layout((screenWidth - boardSize) / 2, boardTop, boardSize, screenWidth / 2,
+                hours, hours + 440f, hours + 540f, boardTop + boardSize + 55f)
+        }
+        if (games.isNotEmpty()) drawGame(canvas, games[gameIndex], layout)
+        else text(canvas, status, layout.boardLeft + layout.boardSize / 2, layout.boardTop + layout.boardSize / 2,
             34f, 0xff888888.toInt(), Paint.Align.CENTER, Typeface.DEFAULT)
         val date = Date(wall)
         val hour = SimpleDateFormat("HH", Locale.getDefault()).format(date)
         val minuteText = SimpleDateFormat("mm", Locale.getDefault()).format(date)
-        val cx = if (landscape) 1360f else 540f
         if (currentHour == null) {
             previousHour = hour
             currentHour = hour
@@ -200,71 +226,73 @@ internal class ReplayView(context: Context) : View(context) {
             clockChangedAt = SystemClock.uptimeMillis()
         }
         val fade = min(1f, (SystemClock.uptimeMillis() - clockChangedAt) / 800f)
-        drawDigits(canvas, previousHour!!, currentHour!!, cx, if (landscape) 455f else 1330f, if (landscape) 530f else 500f, fade)
-        drawDigits(canvas, previousMinute!!, currentMinute!!, cx, if (landscape) 916f else 1770f, if (landscape) 530f else 500f, fade)
-        if (preferences.getBoolean("show_date", true)) {
-            text(canvas, SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(date).uppercase(Locale.getDefault()),
-                cx, if (landscape) 996f else 1870f, 42f, 0xff888888.toInt(), Paint.Align.CENTER, Typeface.DEFAULT)
-        }
+        drawDigits(canvas, previousHour!!, currentHour!!, layout.clockCenter, layout.hourBaseline, clockSize, fade)
+        drawDigits(canvas, previousMinute!!, currentMinute!!, layout.clockCenter, layout.minuteBaseline, clockSize, fade)
+        if (preferences.getBoolean("show_date", true)) drawDate(canvas, date, layout.clockCenter, layout.dateBaseline)
         canvas.restore()
     }
 
-    private fun drawBoard(canvas: Canvas, game: ChessRepository.Game, x: Float, y: Float, size: Float) {
+    private fun drawDate(canvas: Canvas, date: Date, center: Float, baseline: Float) {
+        val value = SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(date).uppercase(Locale.getDefault())
+        paint.typeface = dateTypeface
+        paint.textSize = 42f
+        paint.letterSpacing = 8f / 42f
+        // Icon (34) and gap (16) precede the text; the trailing letter space is not visible.
+        val left = center - (34f + 16f + paint.measureText(value) - 8f) / 2
+        calendarIcon.setBounds(left.toInt(), (baseline - 35f).toInt(), (left + 34f).toInt(), (baseline - 1f).toInt())
+        calendarIcon.draw(canvas)
+        text(canvas, value, left + 50f, baseline, 42f, 0xff777777.toInt(), Paint.Align.LEFT, dateTypeface)
+        paint.letterSpacing = 0f
+    }
+
+    private fun drawGame(canvas: Canvas, game: ChessRepository.Game, layout: Layout) {
+        val x = layout.boardLeft
+        val y = layout.boardTop
+        val size = layout.boardSize
         val whiteBottom = username.equals(game.white, true)
         val cell = size / 8
         val dim = 0.90 + 0.10 * cos(System.currentTimeMillis() * PI * 2 / 120000.0)
         canvas.saveLayerAlpha(x, y, x + size, y + size, (dim * 255).toInt())
         val active = moving
-        for (row in 0..7) for (col in 0..7) {
-            val file = if (whiteBottom) col else 7 - col
-            val rank = if (whiteBottom) 7 - row else row
-            val square = Square.squareAt(rank * 8 + file)
-            paint.color = if ((row + col) % 2 == 0) 0xff626262.toInt() else 0xff353535.toInt()
-            if (active != null && capture && square == active.to) {
-                paint.color = if (ownerCapture) 0xff648978.toInt() else 0xff956b6b.toInt()
-            }
-            canvas.drawRect(x + col * cell, y + row * cell, x + (col + 1) * cell, y + (row + 1) * cell, paint)
-            val piece = board.getPiece(square)
-            if (piece != Piece.NONE && (active == null || square != active.from)) {
-                drawPiece(canvas, piece, x + (col + .5f) * cell, y + (row + .5f) * cell, cell)
-            }
-        }
-        if (active != null) {
-            var progress = min(1f, (SystemClock.uptimeMillis() - animationAt) / 350f)
+        val slides = active?.let { slides(it) }.orEmpty()
+        renderer.draw(canvas, board, whiteBottom, x, y, size,
+            highlight = if (capture) active?.to else null,
+            highlightColor = if (ownerCapture) 0xff648978.toInt() else 0xff956b6b.toInt(),
+            hidden = slides.mapTo(HashSet()) { it.first })
+        if (slides.isNotEmpty()) {
+            var progress = min(1f, (SystemClock.uptimeMillis() - animationAt) / MOVE_MILLIS.toFloat())
             progress = 1 - (1 - progress) * (1 - progress)
-            val fromX = squareX(active.from, whiteBottom)
-            val toX = squareX(active.to, whiteBottom)
-            val fromY = squareY(active.from, whiteBottom)
-            val toY = squareY(active.to, whiteBottom)
-            drawPiece(canvas, board.getPiece(active.from), x + (fromX + (toX - fromX) * progress + .5f) * cell,
-                y + (fromY + (toY - fromY) * progress + .5f) * cell, cell)
+            for ((from, to) in slides) {
+                val fromX = squareX(from, whiteBottom)
+                val fromY = squareY(from, whiteBottom)
+                renderer.drawPiece(canvas, board.getPiece(from),
+                    x + (fromX + (squareX(to, whiteBottom) - fromX) * progress) * cell,
+                    y + (fromY + (squareY(to, whiteBottom) - fromY) * progress) * cell, cell)
+            }
         }
         canvas.restore()
-        text(canvas, if (whiteBottom) game.black else game.white, x, y - 25, 30f, 0xff999999.toInt(), Paint.Align.LEFT, Typeface.DEFAULT)
-        text(canvas, if (whiteBottom) game.white else game.black, x, y + size + 45, 30f, 0xff999999.toInt(), Paint.Align.LEFT, Typeface.DEFAULT)
-        if (resultUntil != 0L) text(canvas, game.result, x + size, y + size + 45, 30f, 0xffcccccc.toInt(), Paint.Align.RIGHT, Typeface.DEFAULT_BOLD)
-        if (status.isNotEmpty()) text(canvas, status, x, y + size + 85, 24f, 0xff888888.toInt(), Paint.Align.LEFT, Typeface.DEFAULT)
+        val bottomName = layout.bottomNameBaseline
+        text(canvas, if (whiteBottom) game.black else game.white, x, y - 24, 32f, 0xff999999.toInt(), Paint.Align.LEFT, dateTypeface)
+        text(canvas, if (whiteBottom) game.white else game.black, x, bottomName, 32f, 0xff999999.toInt(), Paint.Align.LEFT, dateTypeface)
+        if (resultUntil != 0L) text(canvas, game.result, x + size, bottomName, 32f, 0xffcccccc.toInt(), Paint.Align.RIGHT, clockTypeface)
+        if (status.isNotEmpty()) text(canvas, status, x, bottomName + 40, 24f, 0xff888888.toInt(), Paint.Align.LEFT, dateTypeface)
+    }
+
+    /** Squares a move travels between: one pair, or two when castling so the rook slides too. */
+    private fun slides(move: Move): List<Pair<Square, Square>> {
+        val from = move.from.ordinal
+        val step = move.to.ordinal - from
+        if (board.getPiece(move.from).pieceType != PieceType.KING || abs(step) != 2) {
+            return listOf(move.from to move.to)
+        }
+        val rookFrom = Square.squareAt(from / 8 * 8 + if (step > 0) 7 else 0)
+        return listOf(move.from to move.to, rookFrom to Square.squareAt(from + step / 2))
     }
 
     private fun squareX(square: Square, whiteBottom: Boolean): Int =
         if (whiteBottom) square.ordinal % 8 else 7 - square.ordinal % 8
     private fun squareY(square: Square, whiteBottom: Boolean): Int =
         if (whiteBottom) 7 - square.ordinal / 8 else square.ordinal / 8
-
-    private fun drawPiece(canvas: Canvas, piece: Piece, x: Float, y: Float, cell: Float) {
-        paint.typeface = Typeface.DEFAULT
-        paint.textSize = cell * .77f
-        paint.textAlign = Paint.Align.CENTER
-        val white = piece.pieceSide == Side.WHITE
-        val glyph = Piece.make(Side.BLACK, piece.pieceType).fanSymbol
-        paint.color = if (white) 0xff222222.toInt() else 0xffdddddd.toInt()
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = cell * .035f
-        canvas.drawText(glyph, x, y - (paint.ascent() + paint.descent()) / 2, paint)
-        paint.color = if (white) 0xfff4f4f4.toInt() else 0xff171717.toInt()
-        paint.style = Paint.Style.FILL
-        canvas.drawText(glyph, x, y - (paint.ascent() + paint.descent()) / 2, paint)
-    }
 
     private fun drawDigits(canvas: Canvas, previous: String, current: String, x: Float, baseline: Float, size: Float, fade: Float) {
         val halfCell = size * .3f
@@ -290,8 +318,23 @@ internal class ReplayView(context: Context) : View(context) {
         canvas.drawText(value, x, y, paint)
     }
 
+    private class Layout(
+        val boardLeft: Float, val boardTop: Float, val boardSize: Float, val clockCenter: Float,
+        val hourBaseline: Float, val minuteBaseline: Float, val dateBaseline: Float, val bottomNameBaseline: Float,
+    )
+
     companion object {
         private const val TAG = "ReplayView"
+        private const val MOVE_MILLIS = 350L
+
+        private fun outfit(context: Context, weight: Int, fallbackStyle: Int): Typeface =
+            if (Build.VERSION.SDK_INT >= 26) {
+                Typeface.Builder(context.assets, "outfit_variable.ttf")
+                    .setFontVariationSettings("'wght' $weight").build()
+            } else {
+                Typeface.create(Typeface.createFromAsset(context.assets, "outfit_variable.ttf"), fallbackStyle)
+            }
+
         fun burnInOffset(minute: Long, elapsed: Long, period: Long, amplitude: Float): Float {
             val fraction = (elapsed / 3000f).coerceIn(0f, 1f)
             val eased = (1 - cos(PI * fraction)) / 2
