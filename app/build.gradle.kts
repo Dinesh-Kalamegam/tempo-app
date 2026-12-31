@@ -33,6 +33,7 @@ android {
 }
 
 dependencies {
+    implementation("com.github.bhlangonijr:chesslib:1.3.4")
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.core.ktx)
     implementation(libs.material)
