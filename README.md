@@ -10,7 +10,10 @@
 
 ## What is it
 
-An android screensaver app I got GitHub Copilot to write the code for.
+An android screensaver app I got GitHub Copilot to write the code for. 
+
+I just directed it at the [FORM](https://github.com/Dinesh-Kalamegam/form-app) repo and told it to do make the same thing with [chess.com](https://www.chess.com) matches
+
 It replays your Chess.com games next to a clock.
 
 - **Your last 20 games**, replayed move by move, one after another.
