@@ -36,11 +36,6 @@ These use GothamChess's games.
 Enter a Chess.com username and tap **Load** to see the games that were fetched. Tap a game to preview it.
 Settings let you show or hide the date, brighten the display and choose the orientation.
 
-## Install
-
-Open the project in Android Studio and run it on a phone with Android 7.0 or newer, or run `./gradlew installDebug`.
-Then tap **Set as screensaver** and pick TEMPO.
-
 ## Credits
 
 - Chess pieces by Colin M.L. Burnett, used under the [BSD license](app/src/main/assets/cburnett_pieces_LICENSE.txt).
